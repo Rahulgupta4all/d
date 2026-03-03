@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MR DOCX → Decipher XML</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    .container { display: grid; grid-template-columns: 2fr 3fr; height: 100vh; }
+    .left { border-right: 1px solid #e5e5e5; overflow: auto; padding: 12px; }
+    .right { background: #ffffff; color: #000000; overflow: auto; padding: 16px; }
+    .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+    .file { padding: 6px; }
+    .hint { color: #666; font-size: 12px; }
+    .qblock { border: 1px solid #e5e5e5; border-radius: 8px; margin: 8px 0; overflow: hidden; }
+    .qheader { padding: 10px 12px; background: #f7f7f7; cursor: pointer; font-weight: 600; }
+    .qbody { padding: 12px; border-top: 1px dashed #eee; display: none; white-space: pre-wrap; }
+    .button { display: inline-block; margin-top: 8px; background: #0f62fe; color: #fff; padding: 8px 12px; border: 0; border-radius: 6px; cursor: pointer; }
+    pre { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .codebox { background: #fff; color: #000; border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    a.small { font-size: 12px; color: #0f62fe; text-decoration: none; }
+    label { font-size: 12px; color: #333; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="left">
+      <div class="toolbar">
+        <input class="file" id="fileInput" type="file" accept=".docx" />
+        <span id="status" class="hint">Upload a .docx to begin</span>
+      </div>
+      <div id="questions"></div>
+    </div>
+    <div class="right">
+      <div class="row">
+        <h3 style="margin:0">XML Output</h3>
+        <a id="fullExport" class="small" href="#" style="display:none;margin-left:auto" target="_blank">Open full &lt;survey&gt; XML</a>
+      </div>
+      <div class="codebox">
+        <pre id="xmlPane"></pre>
+      </div>
+    </div>
+  </div>
+  <script>
+    let sessionId = null;
+    const fileInput = document.getElementById('fileInput');
+    const status = document.getElementById('status');
+    const questionsDiv = document.getElementById('questions');
+    const xmlPane = document.getElementById('xmlPane');
+    const fullExport = document.getElementById('fullExport');
+
+    fileInput.addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append('file', f);
+      status.textContent = 'Parsing…';
+      questionsDiv.innerHTML = '';
+      xmlPane.textContent = '';
+      try {
+        const res = await fetch(new URL('parse', window.location.href).toString(), { method: 'POST', body: fd });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        sessionId = data.sessionId;
+        fullExport.href = new URL(`xml/${sessionId}`, window.location.href).toString();
+        fullExport.style.display = 'inline-block';
+        const questions = data.survey.questions || [];
+        if (questions.length === 0) {
+          status.textContent = 'No questions detected.';
+          return;
+        }
+        status.textContent = `Detected ${questions.length} questions.`;
+        renderQuestions(questions);
+      } catch (err) {
+        console.error(err);
+        status.textContent = 'Failed to parse file.';
+      }
+    });
+
+    function renderQuestions(qs) {
+      questionsDiv.innerHTML = '';
+      qs.forEach(q => {
+        const block = document.createElement('div');
+        block.className = 'qblock';
+        const header = document.createElement('div');
+        header.className = 'qheader';
+        header.textContent = `${q.number} — ${q.text.slice(0, 80)}${q.text.length > 80 ? '…' : ''}`;
+        const body = document.createElement('div');
+        body.className = 'qbody';
+        const full = document.createElement('div');
+        full.textContent = q.text;
+        body.appendChild(full);
+        // Controls row
+        const ctrl = document.createElement('div');
+        ctrl.style.marginTop = '8px';
+        ctrl.style.display = 'flex';
+        ctrl.style.flexWrap = 'wrap';
+        ctrl.style.gap = '12px';
+        // Suppress comment toggle
+        const labNoC = document.createElement('label');
+        const cbNoC = document.createElement('input'); cbNoC.type='checkbox'; cbNoC.id = `noc_${q.id}`; labNoC.appendChild(cbNoC); labNoC.appendChild(document.createTextNode(' Suppress instruction comment'));
+        ctrl.appendChild(labNoC);
+        // Anchor toggle
+        const labAnc = document.createElement('label');
+        const cbAnc = document.createElement('input'); cbAnc.type='checkbox'; cbAnc.id = `anc_${q.id}`; labAnc.appendChild(cbAnc); labAnc.appendChild(document.createTextNode(' Anchor NA/exclusive rows'));
+        ctrl.appendChild(labAnc);
+        // Shuffle select
+        const labSh = document.createElement('label'); labSh.textContent = ' Randomize: ';
+        const selSh = document.createElement('select'); selSh.id = `shuf_${q.id}`;
+        const opts = q.type === 'grid' ? ['none','rows','cols'] : ['none','rows'];
+        opts.forEach(v=>{ const o=document.createElement('option'); o.value=v; o.textContent=v; selSh.appendChild(o); });
+        labSh.appendChild(selSh); ctrl.appendChild(labSh);
+        // Grid-only: multi per row
+        if (q.type === 'grid') {
+          const labMul = document.createElement('label');
+          const cbMul = document.createElement('input'); cbMul.type='checkbox'; cbMul.id = `mul_${q.id}`; labMul.appendChild(cbMul); labMul.appendChild(document.createTextNode(' Multi-select per row'));
+          ctrl.appendChild(labMul);
+        }
+        body.appendChild(ctrl);
+        const btn = document.createElement('button');
+        btn.className = 'button';
+        btn.textContent = 'Generate XML';
+        btn.addEventListener('click', () => generateXml(q.id));
+        body.appendChild(btn);
+        header.addEventListener('click', () => {
+          body.style.display = body.style.display === 'none' || body.style.display === '' ? 'block' : 'none';
+        });
+        block.appendChild(header);
+        block.appendChild(body);
+        questionsDiv.appendChild(block);
+      });
+    }
+
+    async function generateXml(qid) {
+      if (!sessionId) return;
+      xmlPane.textContent = '';
+      try {
+        // read controls
+        const noc = document.getElementById(`noc_${qid}`)?.checked ? 1 : 0;
+        const anc = document.getElementById(`anc_${qid}`)?.checked ? 1 : 0;
+        const mul = document.getElementById(`mul_${qid}`)?.checked ? 1 : 0;
+        const shufEl = document.getElementById(`shuf_${qid}`);
+        const shuf = shufEl ? shufEl.value : 'none';
+        const url = new URL(`xml/${sessionId}/${encodeURIComponent(qid)}`, window.location.href);
+        url.searchParams.set('nocomment', noc);
+        url.searchParams.set('anchor', anc);
+        url.searchParams.set('multi', mul);
+        url.searchParams.set('shuffle', shuf);
+        const res = await fetch(url.toString());
+        const txt = await res.text();
+        xmlPane.textContent = txt;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  </script>
+</body>
+</html>
